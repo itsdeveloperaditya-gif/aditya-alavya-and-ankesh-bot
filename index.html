@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en" class="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Universal AI Chat</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
+
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        gemini: {
+                            light: '#ffffff',
+                            sidebar: '#f0f4f9',
+                            input: '#f0f4f9',
+                            dark: '#131314',
+                            darkSidebar: '#1e1f20',
+                            darkInput: '#1e1f20',
+                            accent: '#4b90ff' // Gemini Blue
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .dark ::-webkit-scrollbar-thumb { background: #475569; }
+
+        /* Markdown Styles */
+        .prose { font-size: 1rem; line-height: 1.6; color: inherit; max-width: none; }
+        .prose p { margin-bottom: 1rem; }
+        .prose pre { background: #1e293b; color: #e2e8f0; padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin: 1rem 0; }
+        .prose code { font-family: 'Menlo', 'Monaco', 'Courier New', monospace; font-size: 0.9em; background: rgba(0,0,0,0.1); padding: 0.2rem 0.4rem; border-radius: 0.25rem; }
+        .dark .prose code { background: rgba(255,255,255,0.1); }
+        .prose pre code { background: transparent; padding: 0; color: inherit; }
+        .prose ul { list-style-type: disc; padding-left: 1.5rem; margin-bottom: 1rem; }
+        .prose ol { list-style-type: decimal; padding-left: 1.5rem; margin-bottom: 1rem; }
+        .prose blockquote { border-left: 4px solid #cbd5e1; padding-left: 1rem; font-style: italic; }
+        
+        /* Mobile Height Fix for Safari/Chrome Address Bars */
+        .h-dvh { height: 100dvh; }
+
+        /* Loading Spinner */
+        .spinner { border: 3px solid rgba(255,255,255,0.3); border-radius: 50%; border-top: 3px solid #3b82f6; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Cursor blinking for streaming */
+        .typing-cursor::after { content: '▋'; animation: blink 1s step-start infinite; color: #3b82f6; margin-left: 2px; }
+        @keyframes blink { 50% { opacity: 0; } }
+
+        /* Hide Scrollbar for specific elements */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-white dark:bg-gemini-dark text-gray-800 dark:text-gray-100 transition-colors duration-200 overflow-hidden h-dvh flex flex-col">
+
+    <div id="app-loader" class="fixed inset-0 z-50 bg-white dark:bg-gemini-dark flex flex-col items-center justify-center">
+        <div class="spinner border-t-gemini-accent w-12 h-12 mb-4"></div>
+        <p class="text-sm text-gray-500 font-medium">Initializing Interface...</p>
+    </div>
+
+    <div class="flex flex-1 overflow-hidden relative">
+        
+        <aside id="sidebar" class="bg-gemini-sidebar dark:bg-gemini-darkSidebar w-64 flex-shrink-0 flex flex-col transition-transform transform -translate-x-full md:translate-x-0 absolute md:relative z-40 h-full border-r border-gray-200 dark:border-gray-800">
+            <div class="p-4">
+                <button id="btn-new-chat" class="w-full flex items-center justify-start gap-3 px-4 py-3 bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 rounded-xl transition-colors text-sm font-medium">
+                    <i class="ph ph-plus text-lg"></i>
+                    <span>New Chat</span>
+                </button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto px-2 no-scrollbar" id="chat-history-list">
+                </div>
+
+            <div class="p-4 border-t border-gray-200 dark:border-gray-700">
+                <button id="btn-settings" class="flex items-center gap-3 w-full px-2 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors">
+                    <i class="ph ph-gear text-lg"></i>
+                    <span>Settings</span>
+                </button>
+            </div>
+        </aside>
+
+        <div id="mobile-overlay" class="fixed inset-0 bg-black/50 z-30 hidden md:hidden glass"></div>
+
+        <main class="flex-1 flex flex-col min-w-0 bg-white dark:bg-gemini-dark relative">
+            
+            <header class="h-14 flex items-center justify-between px-4 border-b border-gray-100 dark:border-gray-800 flex-shrink-0">
+                <div class="flex items-center gap-3">
+                    <button id="btn-menu" class="md:hidden p-2 -ml-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full">
+                        <i class="ph ph-list text-xl"></i>
+                    </button>
+                    <div class="flex items-center gap-2 cursor-pointer" id="model-display-trigger">
+                        <span class="text-lg font-medium text-gray-700 dark:text-gray-200">Gemini Clone</span>
+                        <i class="ph ph-caret-down text-xs text-gray-400"></i>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="btn-theme" class="p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full transition-colors">
+                        <i class="ph ph-moon text-xl dark:hidden"></i>
+                        <i class="ph ph-sun text-xl hidden dark:block"></i>
+                    </button>
+                </div>
+            </header>
+
+            <div id="messages-container" class="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 scroll-smooth">
+                <div id="welcome-screen" class="h-full flex flex-col items-center justify-center text-center opacity-100 transition-opacity duration-300">
+                    <div class="w-16 h-16 bg-gradient-to-br from-blue-400 to-red-400 rounded-2xl mb-6 flex items-center justify-center shadow-lg">
+                        <i class="ph ph-sparkle text-3xl text-white"></i>
+                    </div>
+                    <h1 class="text-2xl md:text-3xl font-medium bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-purple-500 mb-2">Hello, Human</h1>
+                    <p class="text-gray-400 max-w-md">How can I help you today? Configure your API key in settings to get started.</p>
+                </div>
+                </div>
+
+            <div class="p-4 bg-white dark:bg-gemini-dark">
+                <div class="max-w-3xl mx-auto relative bg-gemini-input dark:bg-gemini-darkInput rounded-3xl border border-transparent focus-within:border-gray-300 dark:focus-within:border-gray-600 transition-all shadow-sm">
+                    <textarea 
+                        id="user-input" 
+                        rows="1" 
+                        placeholder="Ask anything..." 
+                        class="w-full bg-transparent text-base text-gray-800 dark:text-gray-100 p-4 pr-12 focus:outline-none resize-none max-h-40 overflow-y-auto scrollbar-hide rounded-3xl"
+                        style="min-height: 56px;"
+                    ></textarea>
+                    
+                    <button id="btn-send" class="absolute right-2 bottom-2 p-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-md w-10 h-10 flex items-center justify-center">
+                        <i class="ph ph-paper-plane-right text-lg"></i>
+                    </button>
+                </div>
+                <div class="text-center mt-2">
+                    <p class="text-xs text-gray-400">AI can make mistakes. Check important info.</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <div id="modal-settings" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm hidden opacity-0 transition-opacity">
+        <div class="bg-white dark:bg-gray-900 w-full max-w-md rounded-2xl shadow-2xl overflow-hidden transform scale-95 transition-transform duration-200 m-4">
+            <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center">
+                <h2 class="text-lg font-semibold">Settings</h2>
+                <button class="btn-close-modal text-gray-500 hover:text-red-500"><i class="ph ph-x text-xl"></i></button>
+            </div>
+            <div class="p-6 space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">OpenRouter API Key</label>
+                    <input type="password" id="input-api-key" placeholder="sk-or-..." class="w-full px-4 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 border border-transparent focus:border-blue-500 focus:outline-none transition-colors">
+                    <p class="text-xs text-gray-500 mt-1">Stored locally in your browser.</p>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Model ID</label>
+                    <input type="text" id="input-model" value="deepseek/deepseek-r1:free" class="w-full px-4 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 border border-transparent focus:border-blue-500 focus:outline-none transition-colors">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">System Prompt</label>
+                    <textarea id="input-system-prompt" rows="3" class="w-full px-4 py-2 rounded-lg bg-gray-100 dark:bg-gray-800 border border-transparent focus:border-blue-500 focus:outline-none transition-colors resize-none" placeholder="You are a helpful assistant..."></textarea>
+                </div>
+                
+                <div class="pt-4 border-t border-gray-200 dark:border-gray-700">
+                     <button id="btn-clear-data" class="text-red-500 text-sm hover:underline">Clear all data & reset</button>
+                </div>
+            </div>
+            <div class="px-6 py-4 bg-gray-50 dark:bg-gray-800/50 flex justify-end">
+                <button id="btn-save-settings" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * APP STATE & CONFIGURATION
+         */
+        const STORAGE_KEY = 'universal_chat_v1';
+        
+        const DEFAULT_STATE = {
+            apiKey: '',
+            model: 'deepseek/deepseek-r1:free',
+            systemPrompt: 'You are a helpful, concise AI assistant.',
+            theme: 'system', // 'light', 'dark', 'system'
+            chats: [], // Array of { id, title, messages: [], timestamp }
+            currentChatId: null
+        };
+
+        let state = { ...DEFAULT_STATE };
+        let isGenerating = false;
+        let abortController = null;
+
+        /**
+         * DOM ELEMENTS
+         */
+        const els = {
+            loader: document.getElementById('app-loader'),
+            app: document.body,
+            messagesContainer: document.getElementById('messages-container'),
+            input: document.getElementById('user-input'),
+            btnSend: document.getElementById('btn-send'),
+            welcomeScreen: document.getElementById('welcome-screen'),
+            sidebar: document.getElementById('sidebar'),
+            historyList: document.getElementById('chat-history-list'),
+            mobileOverlay: document.getElementById('mobile-overlay'),
+            btnMenu: document.getElementById('btn-menu'),
+            btnNewChat: document.getElementById('btn-new-chat'),
+            btnTheme: document.getElementById('btn-theme'),
+            btnSettings: document.getElementById('btn-settings'),
+            modalSettings: document.getElementById('modal-settings'),
+            inputApiKey: document.getElementById('input-api-key'),
+            inputModel: document.getElementById('input-model'),
+            inputSystemPrompt: document.getElementById('input-system-prompt'),
+            btnSaveSettings: document.getElementById('btn-save-settings'),
+            btnCloseModal: document.querySelectorAll('.btn-close-modal'),
+            btnClearData: document.getElementById('btn-clear-data')
+        };
+
+        /**
+         * INITIALIZATION
+         */
+        function init() {
+            loadState();
+            applyTheme();
+            renderSidebar();
+            
+            // If we have chats, load the most recent, else start new
+            if (state.chats.length > 0 && !state.currentChatId) {
+                loadChat(state.chats[0].id);
+            } else if (state.currentChatId) {
+                loadChat(state.currentChatId);
+            } else {
+                startNewChat(false); 
+            }
+
+            // Hide loader
+            setTimeout(() => {
+                els.loader.style.opacity = '0';
+                setTimeout(() => els.loader.remove(), 500);
+            }, 500);
+
+            setupEventListeners();
+        }
+
+        /**
+         * STATE MANAGEMENT
+         */
+        function loadState() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    // Merge recursively to support new schema fields in future
+                    state = { ...DEFAULT_STATE, ...parsed };
+                } catch (e) {
+                    console.error("State corrupted, resetting");
+                    localStorage.removeItem(STORAGE_KEY);
+                }
+            }
+        }
+
+        function saveState() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        }
+
+        /**
+         * THEME HANDLING
+         */
+        function applyTheme() {
+            const isDark = state.theme === 'dark' || 
+                (state.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            
+            if (isDark) {
+                document.documentElement.classList.add('dark');
+            } else {
+                document.documentElement.classList.remove('dark');
+            }
+        }
+
+        function toggleTheme() {
+            state.theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+            applyTheme();
+            saveState();
+        }
+
+        /**
+         * CHAT LOGIC
+         */
+        function startNewChat(shouldRender = true) {
+            const newChat = {
+                id: Date.now().toString(),
+                title: 'New Chat',
+                messages: [],
+                timestamp: Date.now()
+            };
+            state.chats.unshift(newChat);
+            state.currentChatId = newChat.id;
+            saveState();
+            
+            if (shouldRender) {
+                renderSidebar();
+                renderMessages();
+                closeMobileSidebar();
+            }
+            // Focus input
+            if(window.innerWidth > 768) els.input.focus();
+        }
+
+        function loadChat(id) {
+            state.currentChatId = id;
+            saveState();
+            renderSidebar();
+            renderMessages();
+            closeMobileSidebar();
+        }
+
+        function deleteChat(e, id) {
+            e.stopPropagation();
+            if (!confirm('Delete this chat?')) return;
+            
+            state.chats = state.chats.filter(c => c.id !== id);
+            if (state.currentChatId === id) {
+                state.currentChatId = state.chats.length > 0 ? state.chats[0].id : null;
+            }
+            saveState();
+            
+            if (!state.currentChatId) {
+                startNewChat();
+            } else {
+                renderSidebar();
+                renderMessages();
+            }
+        }
+
+        /**
+         * RENDERING
+         */
+        function renderSidebar() {
+            els.historyList.innerHTML = '';
+            
+            const now = new Date();
+            
+            state.chats.forEach(chat => {
+                const isActive = chat.id === state.currentChatId;
+                const div = document.createElement('div');
+                div.className = `group flex items-center justify-between p-3 mb-1 rounded-xl cursor-pointer text-sm transition-colors ${
+                    isActive 
+                    ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200 font-medium' 
+                    : 'text-gray-700 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
+                }`;
+                div.onclick = () => loadChat(chat.id);
+                
+                div.innerHTML = `
+                    <div class="flex items-center gap-3 overflow-hidden">
+                        <i class="ph ${isActive ? 'ph-chat-circle-text' : 'ph-chat-circle'} text-lg"></i>
+                        <span class="truncate">${escapeHtml(chat.title)}</span>
+                    </div>
+                    <button class="delete-btn opacity-0 group-hover:opacity-100 p-1 hover:text-red-500 transition-opacity" title="Delete">
+                        <i class="ph ph-trash"></i>
+                    </button>
+                `;
+                
+                // Bind delete event specifically
+                div.querySelector('.delete-btn').onclick = (e) => deleteChat(e, chat.id);
+                
+                els.historyList.appendChild(div);
+            });
+        }
+
+        function renderMessages() {
+            els.messagesContainer.innerHTML = '';
+            
+            const currentChat = state.chats.find(c => c.id === state.currentChatId);
+            
+            if (!currentChat || currentChat.messages.length === 0) {
+                els.messagesContainer.appendChild(els.welcomeScreen);
+                els.welcomeScreen.style.display = 'flex';
+                return;
+            } else {
+                els.welcomeScreen.style.display = 'none';
+            }
+
+            currentChat.messages.forEach(msg => {
+                appendMessageToDOM(msg.role, msg.content, false);
+            });
+            
+            scrollToBottom();
+        }
+
+        function appendMessageToDOM(role, content, isStreaming = false) {
+            const isUser = role === 'user';
+            const div = document.createElement('div');
+            div.className = `flex w-full ${isUser ? 'justify-end' : 'justify-start'} mb-6`;
+            
+            const bubble = document.createElement('div');
+            // Gemini style: User gets background, AI uses transparent/markdown
+            bubble.className = isUser 
+                ? 'max-w-[85%] md:max-w-[70%] bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-5 py-3.5 rounded-3xl rounded-tr-sm'
+                : 'w-full max-w-4xl px-0 py-0 text-gray-800 dark:text-gray-100';
+
+            if (isUser) {
+                bubble.textContent = content;
+            } else {
+                // AI Message: Markdown rendering
+                bubble.className += ' prose dark:prose-invert markdown-body';
+                if (isStreaming) {
+                    bubble.id = 'streaming-response';
+                    bubble.classList.add('typing-cursor');
+                }
+                bubble.innerHTML = DOMPurify.sanitize(marked.parse(content));
+            }
+
+            // Avatar for AI
+            if (!isUser) {
+                const avatarContainer = document.createElement('div');
+                avatarContainer.className = "flex gap-4 w-full max-w-3xl";
+                
+                const iconDiv = document.createElement('div');
+                iconDiv.className = "flex-shrink-0 w-8 h-8 rounded-full bg-gradient-to-tr from-blue-500 to-red-500 flex items-center justify-center mt-1";
+                iconDiv.innerHTML = '<i class="ph ph-sparkle text-white text-sm"></i>';
+                
+                avatarContainer.appendChild(iconDiv);
+                avatarContainer.appendChild(bubble);
+                div.appendChild(avatarContainer);
+            } else {
+                div.appendChild(bubble);
+            }
+
+            els.messagesContainer.appendChild(div);
+            return bubble;
+        }
+
+        /**
+         * API & STREAMING HANDLER
+         */
+        async function handleSend() {
+            const text = els.input.value.trim();
+            if (!text || isGenerating) return;
+
+            if (!state.apiKey) {
+                openSettings();
+                alert('Please enter your OpenRouter API Key first.');
+                return;
+            }
+
+            // UI Updates
+            els.input.value = '';
+            els.input.style.height = 'auto'; // Reset height
+            els.welcomeScreen.style.display = 'none';
+            isGenerating = true;
+            updateSendButton();
+
+            // 1. Add User Message
+            const currentChat = state.chats.find(c => c.id === state.currentChatId);
+            currentChat.messages.push({ role: 'user', content: text });
+            
+            // Rename chat if it's the first message
+            if (currentChat.messages.length === 1) {
+                currentChat.title = text.slice(0, 30) + (text.length > 30 ? '...' : '');
+                renderSidebar();
+            }
+            
+            appendMessageToDOM('user', text);
+            saveState();
+            scrollToBottom();
+
+            // 2. Prepare AI Message Placeholder
+            const aiBubble = appendMessageToDOM('assistant', '', true);
+            let fullAiResponse = "";
+            let updateInterval = null;
+
+            try {
+                // Prepare context (system prompt + history)
+                const messagesPayload = [
+                    { role: 'system', content: state.systemPrompt },
+                    ...currentChat.messages.map(m => ({ role: m.role, content: m.content }))
+                ];
+
+                abortController = new AbortController();
+
+                const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${state.apiKey}`,
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": window.location.href,
+                        "X-Title": "Universal AI Chat"
+                    },
+                    body: JSON.stringify({
+                        model: state.model,
+                        messages: messagesPayload,
+                        stream: true
+                    }),
+                    signal: abortController.signal
+                });
+
+                if (!response.ok) throw new Error(`API Error: ${response.status}`);
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder("utf-8");
+
+                // Optimization: Throttle DOM updates for markdown rendering
+                updateInterval = setInterval(() => {
+                    if(aiBubble) aiBubble.innerHTML = DOMPurify.sanitize(marked.parse(fullAiResponse));
+                    scrollToBottom();
+                }, 100);
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value, { stream: true });
+                    const lines = chunk.split("\n");
+                    
+                    for (const line of lines) {
+                        if (line.startsWith("data: ")) {
+                            const jsonStr = line.slice(6);
+                            if (jsonStr === "[DONE]") break;
+                            try {
+                                const json = JSON.parse(jsonStr);
+                                const content = json.choices[0]?.delta?.content || "";
+                                fullAiResponse += content;
+                            } catch (e) {
+                                // Ignore parse errors for partial chunks
+                            }
+                        }
+                    }
+                }
+
+            } catch (error) {
+                if (error.name === 'AbortError') {
+                    fullAiResponse += " [Stopped]";
+                } else {
+                    fullAiResponse += `\n\n**Error:** ${error.message}`;
+                }
+            } finally {
+                // Cleanup
+                clearInterval(updateInterval);
+                aiBubble.classList.remove('typing-cursor');
+                aiBubble.id = '';
+                aiBubble.innerHTML = DOMPurify.sanitize(marked.parse(fullAiResponse));
+                
+                // Save AI Message
+                currentChat.messages.push({ role: 'assistant', content: fullAiResponse });
+                saveState();
+                
+                isGenerating = false;
+                abortController = null;
+                updateSendButton();
+                scrollToBottom();
+            }
+        }
+
+        /**
+         * UTILITIES
+         */
+        function updateSendButton() {
+            if (isGenerating) {
+                els.btnSend.innerHTML = '<i class="ph ph-stop text-lg"></i>';
+                els.btnSend.onclick = () => {
+                    if (abortController) abortController.abort();
+                };
+                els.btnSend.classList.replace('bg-blue-600', 'bg-gray-600');
+            } else {
+                els.btnSend.innerHTML = '<i class="ph ph-paper-plane-right text-lg"></i>';
+                els.btnSend.onclick = handleSend;
+                els.btnSend.classList.replace('bg-gray-600', 'bg-blue-600');
+            }
+        }
+
+        function scrollToBottom() {
+            const container = els.messagesContainer;
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function openSettings() {
+            els.inputApiKey.value = state.apiKey;
+            els.inputModel.value = state.model;
+            els.inputSystemPrompt.value = state.systemPrompt;
+            els.modalSettings.classList.remove('hidden');
+            // Trigger reflow for transition
+            requestAnimationFrame(() => {
+                els.modalSettings.classList.remove('opacity-0');
+                els.modalSettings.querySelector('div').classList.remove('scale-95');
+                els.modalSettings.querySelector('div').classList.add('scale-100');
+            });
+        }
+
+        function closeSettings() {
+            els.modalSettings.classList.add('opacity-0');
+            els.modalSettings.querySelector('div').classList.remove('scale-100');
+            els.modalSettings.querySelector('div').classList.add('scale-95');
+            setTimeout(() => els.modalSettings.classList.add('hidden'), 200);
+        }
+
+        function saveSettings() {
+            state.apiKey = els.inputApiKey.value.trim();
+            state.model = els.inputModel.value.trim();
+            state.systemPrompt = els.inputSystemPrompt.value.trim();
+            saveState();
+            closeSettings();
+        }
+
+        function toggleMobileSidebar() {
+            const isOpen = !els.sidebar.classList.contains('-translate-x-full');
+            if (isOpen) {
+                closeMobileSidebar();
+            } else {
+                els.sidebar.classList.remove('-translate-x-full');
+                els.mobileOverlay.classList.remove('hidden');
+            }
+        }
+
+        function closeMobileSidebar() {
+            els.sidebar.classList.add('-translate-x-full');
+            els.mobileOverlay.classList.add('hidden');
+        }
+
+        /**
+         * EVENT LISTENERS SETUP
+         */
+        function setupEventListeners() {
+            // Auto-resize textarea
+            els.input.addEventListener('input', function() {
+                this.style.height = 'auto';
+                this.style.height = (this.scrollHeight) + 'px';
+                // Limit max height done in CSS
+            });
+
+            // Handle Enter to send (Shift+Enter for new line)
+            els.input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (!els.btnSend.disabled) handleSend();
+                }
+            });
+
+            els.btnSend.addEventListener('click', handleSend);
+            els.btnNewChat.addEventListener('click', () => startNewChat(true));
+            els.btnTheme.addEventListener('click', toggleTheme);
+            
+            // Sidebar Mobile
+            els.btnMenu.addEventListener('click', toggleMobileSidebar);
+            els.mobileOverlay.addEventListener('click', closeMobileSidebar);
+
+            // Settings
+            els.btnSettings.addEventListener('click', openSettings);
+            els.btnSaveSettings.addEventListener('click', saveSettings);
+            els.btnCloseModal.forEach(btn => btn.addEventListener('click', closeSettings));
+            els.modalSettings.addEventListener('click', (e) => {
+                if (e.target === els.modalSettings) closeSettings();
+            });
+
+            // Danger Zone
+            els.btnClearData.addEventListener('click', () => {
+                if (confirm('Are you sure? This will delete ALL chat history and API keys.')) {
+                    localStorage.removeItem(STORAGE_KEY);
+                    location.reload();
+                }
+            });
+            
+            // Model Selector (Simple alert for now, could be a dropdown)
+            document.getElementById('model-display-trigger').addEventListener('click', openSettings);
+        }
+
+        // Run Init
+        init();
+
+    </script>
+</body>
+</html>
